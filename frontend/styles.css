@@ -274,6 +274,11 @@ textarea:focus {
   color: var(--accent);
 }
 
+.badge.danger {
+  background: #fbeaea;
+  color: var(--danger);
+}
+
 .quote-table {
   width: 100%;
   border-collapse: collapse;
@@ -329,6 +334,70 @@ textarea:focus {
 
 .toast.show {
   transform: translateY(0);
+}
+
+.supplier-disabled {
+  background: #fbeaea;
+  opacity: 0.85;
+}
+
+.supplier-disabled td {
+  color: var(--danger);
+}
+
+.danger-button,
+.enable-button {
+  min-height: 34px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 6px;
+  font-weight: 700;
+  cursor: pointer;
+  color: #fff;
+}
+
+.danger-button {
+  background: var(--danger);
+}
+
+.danger-button:hover {
+  background: #8a2f2f;
+}
+
+.enable-button {
+  background: var(--accent);
+}
+
+.enable-button:hover {
+  background: var(--accent-strong);
+}
+
+.supplier-list,
+.logs-list {
+  margin-top: 18px;
+}
+
+.supplier-table,
+.logs-table {
+  width: 100%;
+  border-collapse: collapse;
+}
+
+.supplier-table th,
+.supplier-table td,
+.logs-table th,
+.logs-table td {
+  padding: 11px 14px;
+  border-bottom: 1px solid var(--line);
+  text-align: left;
+  font-size: 13px;
+}
+
+.supplier-table th,
+.logs-table th {
+  color: var(--muted);
+  background: #fbfcfe;
+  font-size: 12px;
 }
 
 @media (max-width: 980px) {

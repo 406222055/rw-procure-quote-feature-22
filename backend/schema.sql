@@ -15,6 +15,31 @@ CREATE TABLE purchase_requests (
 CREATE INDEX idx_purchase_requests_status ON purchase_requests(status);
 CREATE INDEX idx_purchase_requests_created_at ON purchase_requests(created_at);
 
+CREATE TABLE suppliers (
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL UNIQUE,
+  contact TEXT NOT NULL DEFAULT '',
+  status TEXT NOT NULL CHECK (status IN ('active', 'disabled')),
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+
+CREATE INDEX idx_suppliers_status ON suppliers(status);
+CREATE INDEX idx_suppliers_name ON suppliers(name);
+
+CREATE TABLE supplier_status_logs (
+  id TEXT PRIMARY KEY,
+  supplier_id TEXT NOT NULL REFERENCES suppliers(id),
+  supplier_name TEXT NOT NULL,
+  action TEXT NOT NULL CHECK (action IN ('disable', 'enable')),
+  reason TEXT NOT NULL,
+  operator TEXT NOT NULL,
+  created_at TEXT NOT NULL
+);
+
+CREATE INDEX idx_supplier_status_logs_supplier_id ON supplier_status_logs(supplier_id);
+CREATE INDEX idx_supplier_status_logs_created_at ON supplier_status_logs(created_at);
+
 CREATE TABLE supplier_quotes (
   id TEXT PRIMARY KEY,
   request_id TEXT NOT NULL REFERENCES purchase_requests(id) ON DELETE CASCADE,
@@ -45,6 +70,13 @@ CREATE TABLE purchase_orders (
 
 CREATE INDEX idx_purchase_orders_request_id ON purchase_orders(request_id);
 CREATE INDEX idx_purchase_orders_created_at ON purchase_orders(created_at);
+
+INSERT INTO suppliers (
+  id, name, contact, status, created_at, updated_at
+) VALUES
+  ('supplier-seed-001', 'Northwind Supply', 'sales@northwind.example.com', 'active', '2026-06-17T09:00:00Z', '2026-06-17T09:00:00Z'),
+  ('supplier-seed-002', 'Apex Devices', 'contact@apex.example.com', 'active', '2026-06-17T21:00:00Z', '2026-06-17T21:00:00Z'),
+  ('supplier-seed-003', 'Vertex Supply', 'info@vertex.example.com', 'active', '2026-06-18T09:00:00Z', '2026-06-18T09:00:00Z');
 
 INSERT INTO purchase_requests (
   id, item_name, quantity, unit, budget_cents, required_date, requester, note, status, created_at, updated_at

@@ -34,18 +34,19 @@ type PurchaseRequest struct {
 }
 
 type SupplierQuote struct {
-	ID             string `json:"id"`
-	RequestID      string `json:"requestId"`
-	SupplierName   string `json:"supplierName"`
-	UnitPriceCents int    `json:"unitPriceCents"`
-	FreightCents   int    `json:"freightCents"`
-	LeadDays       int    `json:"leadDays"`
-	PaymentTerms   string `json:"paymentTerms"`
-	ValidUntil     string `json:"validUntil"`
-	Remark         string `json:"remark"`
-	CreatedAt      string `json:"createdAt"`
-	TotalCents     int    `json:"totalCents"`
-	IsRecommended  bool   `json:"isRecommended"`
+	ID                 string `json:"id"`
+	RequestID          string `json:"requestId"`
+	SupplierName       string `json:"supplierName"`
+	UnitPriceCents     int    `json:"unitPriceCents"`
+	FreightCents       int    `json:"freightCents"`
+	LeadDays           int    `json:"leadDays"`
+	PaymentTerms       string `json:"paymentTerms"`
+	ValidUntil         string `json:"validUntil"`
+	Remark             string `json:"remark"`
+	CreatedAt          string `json:"createdAt"`
+	TotalCents         int    `json:"totalCents"`
+	IsRecommended      bool   `json:"isRecommended"`
+	IsSupplierDisabled bool   `json:"isSupplierDisabled"`
 }
 
 type PurchaseOrder struct {
@@ -60,10 +61,31 @@ type PurchaseOrder struct {
 	CreatedAt            string `json:"createdAt"`
 }
 
+type Supplier struct {
+	ID        string `json:"id"`
+	Name      string `json:"name"`
+	Contact   string `json:"contact"`
+	Status    string `json:"status"`
+	CreatedAt string `json:"createdAt"`
+	UpdatedAt string `json:"updatedAt"`
+}
+
+type SupplierStatusLog struct {
+	ID           string `json:"id"`
+	SupplierID   string `json:"supplierId"`
+	SupplierName string `json:"supplierName"`
+	Action       string `json:"action"`
+	Reason       string `json:"reason"`
+	Operator     string `json:"operator"`
+	CreatedAt    string `json:"createdAt"`
+}
+
 type StoreData struct {
-	Requests []PurchaseRequest `json:"requests"`
-	Quotes   []SupplierQuote   `json:"quotes"`
-	Orders   []PurchaseOrder   `json:"orders"`
+	Requests     []PurchaseRequest   `json:"requests"`
+	Quotes       []SupplierQuote     `json:"quotes"`
+	Orders       []PurchaseOrder     `json:"orders"`
+	Suppliers    []Supplier          `json:"suppliers"`
+	SupplierLogs []SupplierStatusLog `json:"supplierLogs"`
 }
 
 type App struct {
@@ -82,6 +104,9 @@ func main() {
 	mux.HandleFunc("/api/overview", app.handleOverview)
 	mux.HandleFunc("/api/requests", app.handleRequests)
 	mux.HandleFunc("/api/requests/", app.handleRequestActions)
+	mux.HandleFunc("/api/suppliers/logs", app.handleSupplierLogs)
+	mux.HandleFunc("/api/suppliers", app.handleSuppliers)
+	mux.HandleFunc("/api/suppliers/", app.handleSupplierActions)
 	mux.Handle("/", http.FileServer(http.Dir(filepath.Join("..", "frontend"))))
 
 	log.Printf("procurement quote service listening on http://%s", listenAddr)
@@ -208,10 +233,6 @@ func (a *App) createQuote(w http.ResponseWriter, r *http.Request, requestID stri
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	now := time.Now().UTC().Format(time.RFC3339)
-	input.ID = "quote-" + randomID()
-	input.RequestID = requestID
-	input.CreatedAt = now
 
 	a.mu.Lock()
 	if a.findRequestLocked(requestID) == nil {
@@ -219,6 +240,16 @@ func (a *App) createQuote(w http.ResponseWriter, r *http.Request, requestID stri
 		writeError(w, http.StatusNotFound, "request not found")
 		return
 	}
+	if a.isSupplierDisabledLocked(input.SupplierName) {
+		a.mu.Unlock()
+		writeError(w, http.StatusBadRequest, "supplier is disabled, cannot create quote")
+		return
+	}
+	now := time.Now().UTC().Format(time.RFC3339)
+	input.ID = "quote-" + randomID()
+	input.RequestID = requestID
+	input.CreatedAt = now
+
 	a.data.Quotes = append(a.data.Quotes, input)
 	err := a.saveLocked()
 	result := a.snapshotLocked()
@@ -300,9 +331,11 @@ func (a *App) createOrder(w http.ResponseWriter, r *http.Request, requestID stri
 
 func (a *App) snapshotLocked() StoreData {
 	result := StoreData{
-		Requests: append([]PurchaseRequest(nil), a.data.Requests...),
-		Quotes:   append([]SupplierQuote(nil), a.data.Quotes...),
-		Orders:   append([]PurchaseOrder(nil), a.data.Orders...),
+		Requests:     append([]PurchaseRequest(nil), a.data.Requests...),
+		Quotes:       append([]SupplierQuote(nil), a.data.Quotes...),
+		Orders:       append([]PurchaseOrder(nil), a.data.Orders...),
+		Suppliers:    append([]Supplier(nil), a.data.Suppliers...),
+		SupplierLogs: append([]SupplierStatusLog(nil), a.data.SupplierLogs...),
 	}
 	sort.Slice(result.Requests, func(i, j int) bool {
 		return result.Requests[i].CreatedAt > result.Requests[j].CreatedAt
@@ -326,6 +359,7 @@ func (a *App) snapshotLocked() StoreData {
 		quantity := quantityByRequest[result.Quotes[i].RequestID]
 		result.Quotes[i].TotalCents = result.Quotes[i].UnitPriceCents*quantity + result.Quotes[i].FreightCents
 		result.Quotes[i].IsRecommended = bestByRequest[result.Quotes[i].RequestID] == result.Quotes[i].ID
+		result.Quotes[i].IsSupplierDisabled = a.isSupplierDisabledLocked(result.Quotes[i].SupplierName)
 	}
 	sort.Slice(result.Quotes, func(i, j int) bool {
 		if result.Quotes[i].RequestID == result.Quotes[j].RequestID {
@@ -335,6 +369,12 @@ func (a *App) snapshotLocked() StoreData {
 	})
 	sort.Slice(result.Orders, func(i, j int) bool {
 		return result.Orders[i].CreatedAt > result.Orders[j].CreatedAt
+	})
+	sort.Slice(result.Suppliers, func(i, j int) bool {
+		return result.Suppliers[i].CreatedAt > result.Suppliers[j].CreatedAt
+	})
+	sort.Slice(result.SupplierLogs, func(i, j int) bool {
+		return result.SupplierLogs[i].CreatedAt > result.SupplierLogs[j].CreatedAt
 	})
 	return result
 }
@@ -410,6 +450,234 @@ func validateQuote(quote SupplierQuote) error {
 	return nil
 }
 
+func (a *App) handleSuppliers(w http.ResponseWriter, r *http.Request) {
+	switch r.Method {
+	case http.MethodGet:
+		a.mu.Lock()
+		defer a.mu.Unlock()
+		status := r.URL.Query().Get("status")
+		result := make([]Supplier, 0, len(a.data.Suppliers))
+		for _, s := range a.data.Suppliers {
+			if status == "" || s.Status == status {
+				result = append(result, s)
+			}
+		}
+		sort.Slice(result, func(i, j int) bool {
+			return result[i].CreatedAt > result[j].CreatedAt
+		})
+		writeJSON(w, http.StatusOK, result)
+	case http.MethodPost:
+		var input Supplier
+		if err := json.NewDecoder(r.Body).Decode(&input); err != nil {
+			writeError(w, http.StatusBadRequest, "invalid json body")
+			return
+		}
+		if strings.TrimSpace(input.Name) == "" {
+			writeError(w, http.StatusBadRequest, "supplier name is required")
+			return
+		}
+		a.mu.Lock()
+		for _, s := range a.data.Suppliers {
+			if s.Name == input.Name {
+				a.mu.Unlock()
+				writeError(w, http.StatusBadRequest, "supplier name already exists")
+				return
+			}
+		}
+		now := time.Now().UTC().Format(time.RFC3339)
+		input.ID = "supplier-" + randomID()
+		input.Status = "active"
+		input.CreatedAt = now
+		input.UpdatedAt = now
+		a.data.Suppliers = append(a.data.Suppliers, input)
+		err := a.saveLocked()
+		a.mu.Unlock()
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "failed to persist supplier")
+			return
+		}
+		writeJSON(w, http.StatusCreated, input)
+	default:
+		writeError(w, http.StatusMethodNotAllowed, "method not allowed")
+	}
+}
+
+func (a *App) handleSupplierActions(w http.ResponseWriter, r *http.Request) {
+	path := strings.TrimPrefix(r.URL.Path, "/api/suppliers/")
+	parts := strings.Split(strings.Trim(path, "/"), "/")
+	if len(parts) != 2 {
+		writeError(w, http.StatusNotFound, "route not found")
+		return
+	}
+	supplierID, action := parts[0], parts[1]
+	switch action {
+	case "disable":
+		a.disableSupplier(w, r, supplierID)
+	case "enable":
+		a.enableSupplier(w, r, supplierID)
+	default:
+		writeError(w, http.StatusNotFound, "route not found")
+	}
+}
+
+func (a *App) disableSupplier(w http.ResponseWriter, r *http.Request, supplierID string) {
+	if r.Method != http.MethodPost {
+		writeError(w, http.StatusMethodNotAllowed, "method not allowed")
+		return
+	}
+	var input struct {
+		Reason   string `json:"reason"`
+		Operator string `json:"operator"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&input); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid json body")
+		return
+	}
+	if strings.TrimSpace(input.Reason) == "" {
+		writeError(w, http.StatusBadRequest, "disable reason is required")
+		return
+	}
+	if strings.TrimSpace(input.Operator) == "" {
+		input.Operator = "System"
+	}
+
+	a.mu.Lock()
+	defer a.mu.Unlock()
+
+	supplier := a.findSupplierLocked(supplierID)
+	if supplier == nil {
+		writeError(w, http.StatusNotFound, "supplier not found")
+		return
+	}
+	if supplier.Status == "disabled" {
+		writeError(w, http.StatusBadRequest, "supplier already disabled")
+		return
+	}
+
+	now := time.Now().UTC().Format(time.RFC3339)
+	supplier.Status = "disabled"
+	supplier.UpdatedAt = now
+
+	log := SupplierStatusLog{
+		ID:           "log-" + randomID(),
+		SupplierID:   supplierID,
+		SupplierName: supplier.Name,
+		Action:       "disable",
+		Reason:       input.Reason,
+		Operator:     input.Operator,
+		CreatedAt:    now,
+	}
+	a.data.SupplierLogs = append(a.data.SupplierLogs, log)
+
+	if err := a.saveLocked(); err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to persist supplier status")
+		return
+	}
+
+	writeJSON(w, http.StatusOK, map[string]any{
+		"supplier": supplier,
+		"log":      log,
+	})
+}
+
+func (a *App) enableSupplier(w http.ResponseWriter, r *http.Request, supplierID string) {
+	if r.Method != http.MethodPost {
+		writeError(w, http.StatusMethodNotAllowed, "method not allowed")
+		return
+	}
+	var input struct {
+		Reason   string `json:"reason"`
+		Operator string `json:"operator"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&input); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid json body")
+		return
+	}
+	if strings.TrimSpace(input.Reason) == "" {
+		writeError(w, http.StatusBadRequest, "enable reason is required")
+		return
+	}
+	if strings.TrimSpace(input.Operator) == "" {
+		input.Operator = "System"
+	}
+
+	a.mu.Lock()
+	defer a.mu.Unlock()
+
+	supplier := a.findSupplierLocked(supplierID)
+	if supplier == nil {
+		writeError(w, http.StatusNotFound, "supplier not found")
+		return
+	}
+	if supplier.Status == "active" {
+		writeError(w, http.StatusBadRequest, "supplier already active")
+		return
+	}
+
+	now := time.Now().UTC().Format(time.RFC3339)
+	supplier.Status = "active"
+	supplier.UpdatedAt = now
+
+	log := SupplierStatusLog{
+		ID:           "log-" + randomID(),
+		SupplierID:   supplierID,
+		SupplierName: supplier.Name,
+		Action:       "enable",
+		Reason:       input.Reason,
+		Operator:     input.Operator,
+		CreatedAt:    now,
+	}
+	a.data.SupplierLogs = append(a.data.SupplierLogs, log)
+
+	if err := a.saveLocked(); err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to persist supplier status")
+		return
+	}
+
+	writeJSON(w, http.StatusOK, map[string]any{
+		"supplier": supplier,
+		"log":      log,
+	})
+}
+
+func (a *App) handleSupplierLogs(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		writeError(w, http.StatusMethodNotAllowed, "method not allowed")
+		return
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	result := make([]SupplierStatusLog, len(a.data.SupplierLogs))
+	copy(result, a.data.SupplierLogs)
+	sort.Slice(result, func(i, j int) bool {
+		return result[i].CreatedAt > result[j].CreatedAt
+	})
+	writeJSON(w, http.StatusOK, result)
+}
+
+func (a *App) findSupplierLocked(id string) *Supplier {
+	for i := range a.data.Suppliers {
+		if a.data.Suppliers[i].ID == id {
+			return &a.data.Suppliers[i]
+		}
+	}
+	return nil
+}
+
+func (a *App) findSupplierByNameLocked(name string) *Supplier {
+	for i := range a.data.Suppliers {
+		if a.data.Suppliers[i].Name == name {
+			return &a.data.Suppliers[i]
+		}
+	}
+	return nil
+}
+
+func (a *App) isSupplierDisabledLocked(name string) bool {
+	s := a.findSupplierByNameLocked(name)
+	return s != nil && s.Status == "disabled"
+}
+
 func seedData() StoreData {
 	now := time.Now().UTC()
 	req := PurchaseRequest{
@@ -424,6 +692,32 @@ func seedData() StoreData {
 		Status:       "quoting",
 		CreatedAt:    now.Add(-2 * time.Hour).Format(time.RFC3339),
 		UpdatedAt:    now.Add(-2 * time.Hour).Format(time.RFC3339),
+	}
+	suppliers := []Supplier{
+		{
+			ID:        "supplier-seed-001",
+			Name:      "Northwind Supply",
+			Contact:   "sales@northwind.example.com",
+			Status:    "active",
+			CreatedAt: now.Add(-72 * time.Hour).Format(time.RFC3339),
+			UpdatedAt: now.Add(-72 * time.Hour).Format(time.RFC3339),
+		},
+		{
+			ID:        "supplier-seed-002",
+			Name:      "Apex Devices",
+			Contact:   "contact@apex.example.com",
+			Status:    "active",
+			CreatedAt: now.Add(-60 * time.Hour).Format(time.RFC3339),
+			UpdatedAt: now.Add(-60 * time.Hour).Format(time.RFC3339),
+		},
+		{
+			ID:        "supplier-seed-003",
+			Name:      "Vertex Supply",
+			Contact:   "info@vertex.example.com",
+			Status:    "active",
+			CreatedAt: now.Add(-48 * time.Hour).Format(time.RFC3339),
+			UpdatedAt: now.Add(-48 * time.Hour).Format(time.RFC3339),
+		},
 	}
 	return StoreData{
 		Requests: []PurchaseRequest{req},
@@ -453,7 +747,9 @@ func seedData() StoreData {
 				CreatedAt:      now.Add(-80 * time.Minute).Format(time.RFC3339),
 			},
 		},
-		Orders: []PurchaseOrder{},
+		Orders:       []PurchaseOrder{},
+		Suppliers:    suppliers,
+		SupplierLogs: []SupplierStatusLog{},
 	}
 }
 

@@ -17,6 +17,8 @@
           <button class="nav-item active" data-target="request-panel">询价申请</button>
           <button class="nav-item" data-target="quote-panel">供应商报价</button>
           <button class="nav-item" data-target="compare-panel">比价下单</button>
+          <button class="nav-item" data-target="supplier-panel">供应商档案</button>
+          <button class="nav-item" data-target="logs-panel">停用记录</button>
         </nav>
         <section class="metrics" id="metrics"></section>
       </aside>
@@ -55,7 +57,7 @@
             </div>
             <form id="quote-form" class="form-grid">
               <label class="full">询价单<select name="requestId" id="quote-request-select"></select></label>
-              <label>供应商<input name="supplierName" value="Vertex Supply" required /></label>
+              <label class="full">供应商<select name="supplierName" id="quote-supplier-select" required></select></label>
               <label>单价<input name="unitPrice" type="number" min="0.01" step="0.01" value="389.5" required /></label>
               <label>运费<input name="freight" type="number" min="0" step="0.01" value="180" required /></label>
               <label>交期天数<input name="leadDays" type="number" min="1" value="7" required /></label>
@@ -73,6 +75,27 @@
             <span>按总价推荐，仍可手动选择供应商</span>
           </div>
           <div id="request-list" class="request-list"></div>
+        </section>
+
+        <section class="panel" id="supplier-panel">
+          <div class="panel-title">
+            <h3>供应商档案</h3>
+            <span>管理供应商信息，停用后无法录入新报价</span>
+          </div>
+          <form id="supplier-form" class="form-grid">
+            <label>供应商名称<input name="name" placeholder="请输入供应商名称" required /></label>
+            <label>联系方式<input name="contact" placeholder="联系人/邮箱/电话" /></label>
+            <button class="primary-button" type="submit">新增供应商</button>
+          </form>
+          <div class="supplier-list" id="supplier-list"></div>
+        </section>
+
+        <section class="panel" id="logs-panel">
+          <div class="panel-title">
+            <h3>停用/启用记录</h3>
+            <span>查看供应商状态变更历史</span>
+          </div>
+          <div id="logs-list" class="logs-list"></div>
         </section>
       </section>
     </main>
